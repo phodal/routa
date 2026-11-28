@@ -84,6 +84,10 @@ metrics:
   - status: `VERIFIED`
   - required: 内置 provider 的命令与参数在 TypeScript/Rust 双后端保持一致；Kimi 使用 `kimi acp` 子命令
   - evidence: `src/core/acp/__tests__/acp-presets.test.ts`, `crates/routa-core/src/acp/mod.rs`
+- [x] Workspace Agent: MartLLM provider
+  - status: `VERIFIED`
+  - required: `session/new` 仅把 MartLLM 的 `/v1` base（`api.martllm.com` 及改名前的 `api.uberllm.dev`，精确 host 匹配）推断为 `martllm`；相似 host 与裸 host 不推断；服务端 `MARTLLM_API_KEY` 只发往 MartLLM host 或运营方 `MARTLLM_API_BASE`
+  - evidence: `src/core/acp/__tests__/workspace-agent.test.ts`, `src/app/api/acp/__tests__/workspace-martllm-session.test.ts`
 - [ ] store: workspace
   - status: `TODO`
   - required: CRUD、查询过滤、归档状态一致性

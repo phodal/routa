@@ -7,7 +7,10 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { WorkspaceAgentStateMachine } from "../workspace-agent/workspace-agent-state";
 import {
+  isMartLLMBaseUrl,
+  isMartLLMOpenAIBaseUrl,
   normalizeAnthropicBaseUrl,
+  resolveMartLLMCredentials,
   resolveWorkspaceAgentConfig,
 } from "../workspace-agent/workspace-agent-config";
 import { WorkspaceAgentAdapter } from "../workspace-agent/workspace-agent-adapter";
@@ -165,6 +168,86 @@ describe("resolveWorkspaceAgentConfig", () => {
     }
   });
 
+  it("accepts MartLLM as a workspace agent provider", () => {
+    const config = resolveWorkspaceAgentConfig({
+      provider: "martllm",
+      modelId: "qwen/qwen3.5-flash",
+      baseUrl: "https://api.martllm.com/v1",
+      apiKey: "martllm-test-key",
+    });
+    expect(config.provider).toBe("martllm");
+    expect(config.modelId).toBe("qwen/qwen3.5-flash");
+    expect(config.baseUrl).toBe("https://api.martllm.com/v1");
+    expect(config.apiKey).toBe("martllm-test-key");
+  });
+
+  it("matches the MartLLM host exactly, not as a substring", () => {
+    expect(isMartLLMBaseUrl("https://api.martllm.com/v1")).toBe(true);
+    expect(isMartLLMBaseUrl("https://attacker.example/api.martllm.com/v1")).toBe(false);
+    expect(isMartLLMBaseUrl("https://api.martllm.com.attacker.example/v1")).toBe(false);
+    expect(isMartLLMBaseUrl("http://api.martllm.com/v1")).toBe(false);
+    // The pre-rename host still serves the same API and is matched exactly, too.
+    expect(isMartLLMBaseUrl("https://api.uberllm.dev/v1")).toBe(true);
+    expect(isMartLLMBaseUrl("https://api.uberllm.dev.attacker.example/v1")).toBe(false);
+    expect(isMartLLMBaseUrl("https://attacker.example/api.uberllm.dev/v1")).toBe(false);
+  });
+
+  it("treats only the /v1 path as MartLLM's OpenAI-compatible base", () => {
+    expect(isMartLLMOpenAIBaseUrl("https://api.martllm.com/v1")).toBe(true);
+    expect(isMartLLMOpenAIBaseUrl("https://api.martllm.com/v1/")).toBe(true);
+    expect(isMartLLMOpenAIBaseUrl("https://api.martllm.com")).toBe(false);
+    expect(isMartLLMOpenAIBaseUrl("https://api.martllm.com/")).toBe(false);
+    expect(isMartLLMOpenAIBaseUrl("https://api.martllm.com/v10")).toBe(false);
+    expect(isMartLLMOpenAIBaseUrl("https://attacker.example/v1")).toBe(false);
+  });
+
+  it("never sends the server MartLLM key to a per-session base URL", () => {
+    const originalApiKey = process.env.MARTLLM_API_KEY;
+    const originalBase = process.env.MARTLLM_API_BASE;
+    try {
+      process.env.MARTLLM_API_KEY = "server-key";
+      delete process.env.MARTLLM_API_BASE;
+      expect(resolveMartLLMCredentials({})).toEqual({
+        apiKey: "server-key",
+        baseURL: "https://api.martllm.com/v1",
+      });
+      expect(() => resolveMartLLMCredentials({ baseUrl: "https://attacker.example/api.martllm.com/v1" })).toThrow(
+        "needs an apiKey",
+      );
+      expect(
+        resolveMartLLMCredentials({ baseUrl: "https://proxy.example/v1", apiKey: "session-key" }),
+      ).toEqual({ apiKey: "session-key", baseURL: "https://proxy.example/v1" });
+      expect(resolveMartLLMCredentials({ baseUrl: "https://api.uberllm.dev/v1" })).toEqual({
+        apiKey: "server-key",
+        baseURL: "https://api.uberllm.dev/v1",
+      });
+      process.env.MARTLLM_API_BASE = "https://proxy.example/v1";
+      expect(resolveMartLLMCredentials({}).apiKey).toBe("server-key");
+    } finally {
+      if (originalApiKey === undefined) delete process.env.MARTLLM_API_KEY;
+      else process.env.MARTLLM_API_KEY = originalApiKey;
+      if (originalBase === undefined) delete process.env.MARTLLM_API_BASE;
+      else process.env.MARTLLM_API_BASE = originalBase;
+    }
+  });
+
+  it("reads MartLLM provider from environment", () => {
+    const originalProvider = process.env.WORKSPACE_AGENT_PROVIDER;
+    const originalModel = process.env.WORKSPACE_AGENT_MODEL;
+    try {
+      process.env.WORKSPACE_AGENT_PROVIDER = "martllm";
+      process.env.WORKSPACE_AGENT_MODEL = "deepseek/deepseek-v4-pro";
+      const config = resolveWorkspaceAgentConfig();
+      expect(config.provider).toBe("martllm");
+      expect(config.modelId).toBe("deepseek/deepseek-v4-pro");
+    } finally {
+      if (originalProvider === undefined) delete process.env.WORKSPACE_AGENT_PROVIDER;
+      else process.env.WORKSPACE_AGENT_PROVIDER = originalProvider;
+      if (originalModel === undefined) delete process.env.WORKSPACE_AGENT_MODEL;
+      else process.env.WORKSPACE_AGENT_MODEL = originalModel;
+    }
+  });
+
   it("reads minimax provider from environment", () => {
     const originalProvider = process.env.WORKSPACE_AGENT_PROVIDER;
     const originalModel = process.env.WORKSPACE_AGENT_MODEL;
@@ -215,6 +298,52 @@ describe("WorkspaceAgentAdapter credentials", () => {
       else process.env.ANTHROPIC_API_KEY = originalApiKey;
       if (originalAuthToken === undefined) delete process.env.ANTHROPIC_AUTH_TOKEN;
       else process.env.ANTHROPIC_AUTH_TOKEN = originalAuthToken;
+    }
+  });
+
+  it("rejects MartLLM sessions without any credentials", async () => {
+    const originalApiKey = process.env.MARTLLM_API_KEY;
+
+    try {
+      delete process.env.MARTLLM_API_KEY;
+      const adapter = new WorkspaceAgentAdapter("/tmp", vi.fn(), {
+        config: { provider: "martllm" },
+      });
+
+      await expect(adapter.connect()).rejects.toThrow("Workspace agent (martllm) requires MARTLLM_API_KEY");
+    } finally {
+      if (originalApiKey === undefined) delete process.env.MARTLLM_API_KEY;
+      else process.env.MARTLLM_API_KEY = originalApiKey;
+    }
+  });
+
+  it("rejects an MartLLM session whose base URL may not receive the server key", async () => {
+    const originalApiKey = process.env.MARTLLM_API_KEY;
+    const originalBase = process.env.MARTLLM_API_BASE;
+
+    try {
+      process.env.MARTLLM_API_KEY = "server-key";
+      delete process.env.MARTLLM_API_BASE;
+      const untrusted = new WorkspaceAgentAdapter("/tmp", vi.fn(), {
+        config: { provider: "martllm", baseUrl: "https://proxy.example/v1" },
+      });
+      await expect(untrusted.connect()).rejects.toThrow("needs an apiKey");
+      expect(untrusted.alive).toBe(false);
+
+      const ownKey = new WorkspaceAgentAdapter("/tmp", vi.fn(), {
+        config: { provider: "martllm", baseUrl: "https://proxy.example/v1", apiKey: "session-key" },
+      });
+      await expect(ownKey.connect()).resolves.toBeUndefined();
+
+      const official = new WorkspaceAgentAdapter("/tmp", vi.fn(), {
+        config: { provider: "martllm", baseUrl: "https://api.martllm.com/v1" },
+      });
+      await expect(official.connect()).resolves.toBeUndefined();
+    } finally {
+      if (originalApiKey === undefined) delete process.env.MARTLLM_API_KEY;
+      else process.env.MARTLLM_API_KEY = originalApiKey;
+      if (originalBase === undefined) delete process.env.MARTLLM_API_BASE;
+      else process.env.MARTLLM_API_BASE = originalBase;
     }
   });
 

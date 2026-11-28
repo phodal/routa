@@ -7,7 +7,7 @@
 
 import type { LanguageModel } from "ai";
 
-export type WorkspaceAgentProvider = "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud";
+export type WorkspaceAgentProvider = "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud" | "martllm";
 
 export interface WorkspaceAgentConfig {
   /** Model identifier, e.g. "claude-sonnet-4-20250514" or "gpt-4o" */
@@ -41,7 +41,7 @@ const DEFAULTS: WorkspaceAgentConfig = {
  * Resolve configuration from environment variables, merged with explicit overrides.
  *
  * Environment variables:
- *   WORKSPACE_AGENT_PROVIDER  — "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud"
+ *   WORKSPACE_AGENT_PROVIDER  — "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud" | "martllm"
  *   WORKSPACE_AGENT_MODEL     — model identifier
  *   WORKSPACE_AGENT_MAX_STEPS — max agentic loop steps
  */
@@ -59,6 +59,52 @@ export function resolveWorkspaceAgentConfig(
     ...(envMaxSteps && { maxSteps: parseInt(envMaxSteps, 10) }),
     ...overrides,
   };
+}
+
+export const MARTLLM_DEFAULT_BASE_URL = "https://api.martllm.com/v1";
+
+/** MartLLM API hosts: the current one and the pre-rename UberLLM host, which still serves the same API. */
+const MARTLLM_API_HOSTS = new Set(["api.martllm.com", "api.uberllm.dev"]);
+
+/** True only for an https URL whose host is exactly a MartLLM API host (no substring or suffix matches). */
+export function isMartLLMBaseUrl(baseUrl?: string): boolean {
+  if (!baseUrl) return false;
+  try {
+    const url = new URL(baseUrl.trim());
+    return url.protocol === "https:" && MARTLLM_API_HOSTS.has(url.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True only for MartLLM's OpenAI-compatible base (path /v1). The bare host is the
+ * Anthropic-compatible base and must stay on the anthropic provider.
+ */
+export function isMartLLMOpenAIBaseUrl(baseUrl?: string): boolean {
+  if (!baseUrl || !isMartLLMBaseUrl(baseUrl)) return false;
+  return /^\/v1(\/|$)/.test(new URL(baseUrl.trim()).pathname);
+}
+
+/**
+ * The server's MARTLLM_API_KEY is only sent to a MartLLM API host or to the operator's
+ * MARTLLM_API_BASE. A per-session base URL anywhere else must bring its own apiKey.
+ */
+export function resolveMartLLMCredentials(config: Pick<WorkspaceAgentConfig, "apiKey" | "baseUrl">): {
+  apiKey: string;
+  baseURL: string;
+} {
+  const operatorBase = process.env.MARTLLM_API_BASE;
+  const baseURL = config.baseUrl ?? operatorBase ?? MARTLLM_DEFAULT_BASE_URL;
+  if (config.apiKey) return { apiKey: config.apiKey, baseURL };
+  const trusted = isMartLLMBaseUrl(baseURL) || (!!operatorBase && baseURL === operatorBase);
+  if (!trusted) {
+    throw new Error("Workspace agent (martllm) needs an apiKey for a base URL other than api.martllm.com");
+  }
+  if (!process.env.MARTLLM_API_KEY) {
+    throw new Error("Workspace agent (martllm) requires MARTLLM_API_KEY");
+  }
+  return { apiKey: process.env.MARTLLM_API_KEY, baseURL };
 }
 
 export function normalizeAnthropicBaseUrl(baseUrl: string): string {
@@ -107,6 +153,11 @@ export async function createLanguageModel(config: WorkspaceAgentConfig): Promise
           process.env.ATLAS_CLOUD_API_BASE ??
           "https://api.atlascloud.ai/v1",
       });
+      return provider(config.modelId);
+    }
+    case "martllm": {
+      const { createOpenAI } = await import("@ai-sdk/openai");
+      const provider = createOpenAI(resolveMartLLMCredentials(config));
       return provider(config.modelId);
     }
     case "zhipu": {

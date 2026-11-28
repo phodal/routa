@@ -17,6 +17,7 @@ import { WorkspaceAgentStateMachine } from "./workspace-agent-state";
 import { createCodingTools, createAgentManagementTools } from "./workspace-agent-tools";
 import {
   resolveWorkspaceAgentConfig,
+  resolveMartLLMCredentials,
   createLanguageModel,
   type WorkspaceAgentConfig,
 } from "./workspace-agent-config";
@@ -87,6 +88,10 @@ export class WorkspaceAgentAdapter {
       if (!this.config.apiKey && !process.env.ATLASCLOUD_API_KEY && !process.env.ATLAS_CLOUD_API_KEY) {
         throw new Error("Workspace agent (atlascloud) requires ATLASCLOUD_API_KEY");
       }
+    } else if (this.config.provider === "martllm") {
+      // Same check the first prompt runs, so a base URL the server key may not be
+      // sent to is rejected here instead of after the session is marked ready.
+      resolveMartLLMCredentials(this.config);
     } else if (this.config.provider === "minimax") {
       if (!this.config.apiKey && !process.env.MINIMAX_API_KEY) {
         throw new Error("Workspace agent (minimax) requires MINIMAX_API_KEY");
