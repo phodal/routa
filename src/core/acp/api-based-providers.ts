@@ -67,6 +67,15 @@ export const API_BASED_PROVIDERS: ApiBasedProvider[] = [
     status: 'requires_config',
   },
   {
+    id: 'builditomi-api',
+    name: 'BuildItOmi API',
+    description: 'Arka models via the BuildItOmi OpenAI-compatible API',
+    apiEndpoint: 'https://api.builditomi.com/v1',
+    requiresApiKey: true,
+    envKeyName: 'ARKA_API_KEY',
+    status: 'requires_config',
+  },
+  {
     id: 'anthropic-api',
     name: 'Anthropic API',
     description: 'Claude models via API',
@@ -156,6 +165,7 @@ This is because:
 To configure providers, add environment variables:
 - OPENCODE_SERVER_URL=http://your-server:4096 (for OpenCode SDK)
 - ATLASCLOUD_API_KEY=your-atlascloud-api-key (for Atlas Cloud OpenAI-compatible models)
+- ARKA_API_KEY=your-arka-api-key (for BuildItOmi Arka models)
 - OPENAI_API_KEY=sk-...
 - ANTHROPIC_API_KEY=sk-ant-...
 - GOOGLE_API_KEY=...

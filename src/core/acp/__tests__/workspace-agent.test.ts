@@ -5,8 +5,10 @@
  */
 
 import { describe, it, expect, beforeEach, vi } from "vitest";
+import { generateText } from "ai";
 import { WorkspaceAgentStateMachine } from "../workspace-agent/workspace-agent-state";
 import {
+  createLanguageModel,
   normalizeAnthropicBaseUrl,
   resolveWorkspaceAgentConfig,
 } from "../workspace-agent/workspace-agent-config";
@@ -148,6 +150,26 @@ describe("resolveWorkspaceAgentConfig", () => {
     expect(config.apiKey).toBe("atlas-test-key");
   });
 
+  it("creates a BuildItOmi model on its default endpoint", async () => {
+    const config = resolveWorkspaceAgentConfig({
+      provider: "builditomi",
+      modelId: "arka-1.3-max",
+      apiKey: "arka-test-key",
+    });
+    const fetchMock = vi.fn().mockRejectedValue(new Error("stop"));
+    vi.stubGlobal("fetch", fetchMock);
+    try {
+      const model = await createLanguageModel(config);
+      await expect(generateText({ model, prompt: "hi", maxRetries: 0 })).rejects.toThrow();
+      const [url, init] = fetchMock.mock.calls[0];
+      expect(String(url)).toBe("https://api.builditomi.com/v1/chat/completions");
+      expect(new Headers(init.headers).get("authorization")).toBe("Bearer arka-test-key");
+      expect(JSON.parse(init.body).model).toBe("arka-1.3-max");
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("reads Atlas Cloud provider from environment", () => {
     const originalProvider = process.env.WORKSPACE_AGENT_PROVIDER;
     const originalModel = process.env.WORKSPACE_AGENT_MODEL;
@@ -197,6 +219,20 @@ describe("normalizeAnthropicBaseUrl", () => {
 });
 
 describe("WorkspaceAgentAdapter credentials", () => {
+  it("requires ARKA_API_KEY for BuildItOmi unless the session brings a key", async () => {
+    vi.stubEnv("ARKA_API_KEY", "");
+    try {
+      const withoutKey = new WorkspaceAgentAdapter("/tmp", vi.fn(), { config: { provider: "builditomi" } });
+      await expect(withoutKey.connect()).rejects.toThrow("requires ARKA_API_KEY");
+      const withKey = new WorkspaceAgentAdapter("/tmp", vi.fn(), {
+        config: { provider: "builditomi", apiKey: "alias-api-key" },
+      });
+      await expect(withKey.connect()).resolves.toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("accepts a per-session Anthropic API key", async () => {
     const originalApiKey = process.env.ANTHROPIC_API_KEY;
     const originalAuthToken = process.env.ANTHROPIC_AUTH_TOKEN;

@@ -7,7 +7,7 @@
 
 import type { LanguageModel } from "ai";
 
-export type WorkspaceAgentProvider = "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud";
+export type WorkspaceAgentProvider = "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud" | "builditomi";
 
 export interface WorkspaceAgentConfig {
   /** Model identifier, e.g. "claude-sonnet-4-20250514" or "gpt-4o" */
@@ -41,7 +41,7 @@ const DEFAULTS: WorkspaceAgentConfig = {
  * Resolve configuration from environment variables, merged with explicit overrides.
  *
  * Environment variables:
- *   WORKSPACE_AGENT_PROVIDER  — "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud"
+ *   WORKSPACE_AGENT_PROVIDER  — "anthropic" | "openai" | "zhipu" | "minimax" | "atlascloud" | "builditomi"
  *   WORKSPACE_AGENT_MODEL     — model identifier
  *   WORKSPACE_AGENT_MAX_STEPS — max agentic loop steps
  */
@@ -108,6 +108,15 @@ export async function createLanguageModel(config: WorkspaceAgentConfig): Promise
           "https://api.atlascloud.ai/v1",
       });
       return provider(config.modelId);
+    }
+    case "builditomi": {
+      const { createOpenAI } = await import("@ai-sdk/openai");
+      const provider = createOpenAI({
+        apiKey: config.apiKey ?? process.env.ARKA_API_KEY,
+        baseURL: config.baseUrl ?? "https://api.builditomi.com/v1",
+      });
+      // The API stores no responses, so the SDK's default Responses mode cannot refer back to earlier tool calls.
+      return provider.chat(config.modelId);
     }
     case "zhipu": {
       const { createZhipu } = await import("zhipu-ai-provider");
